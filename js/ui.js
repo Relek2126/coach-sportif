@@ -3,7 +3,7 @@
 
 import { creerStore } from './store.js';
 import { EXERCICES } from './exercises.js';
-import { schemaSvg } from './schemas.js';
+import { monterSchema } from './schemas.js';
 import { testSouplesseDu } from './progress.js';
 import { CONSEILS } from './conseils.js';
 import { rendreSeance, demarrerSeance } from './ui-seance.js';
@@ -204,7 +204,7 @@ function rendreBibliotheque() {
     document.querySelectorAll('#ecran details').forEach((fiche) => {
       fiche.addEventListener('toggle', () => {
         const zone = fiche.querySelector('[data-schema]');
-        if (fiche.open && zone && !zone.firstChild) zone.innerHTML = schemaSvg(zone.dataset.schema);
+        if (fiche.open && zone && !zone.firstChild) monterSchema(zone, zone.dataset.schema);
       });
     });
   };

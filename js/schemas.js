@@ -1,140 +1,124 @@
-// Schémas animés : un bonhomme de profil, un dessin par exercice.
+// Schémas animés en 3D : un mannequin dessiné en temps réel sur un canevas, avec une caméra qui
+// tourne doucement autour de lui.
 //
-// Chaque exercice définit deux poses (A = départ, B = arrivée). Le bonhomme est un squelette de
-// segments aux longueurs fixes : les genoux et les coudes sont calculés (cinématique inverse) pour
-// que les mains et les pieds posent exactement où on le demande. Les images intermédiaires sont
-// calculées pose par pose, donc les membres gardent leur longueur pendant tout le mouvement.
+// Chaque exercice définit deux poses (A = départ, B = arrivée). Le squelette a des segments de
+// longueur fixe et un côté proche (z > 0) et un côté éloigné ; les genoux et les coudes sont
+// calculés (cinématique inverse 3D) pour que mains et pieds posent exactement où on le demande.
 //
-// Coordonnées d'une pose : x vers la droite (le bonhomme regarde à droite), y vers le HAUT depuis le sol.
+// Coordonnées d'une pose : x vers l'avant, y vers le HAUT depuis le sol, z vers le côté proche.
+// Une cible est [x, y] (z par défaut = côté du membre), [x, y, z], ou {a, r, z?} en polaire
+// (angle en degrés dans le plan avant-haut, rayon, autour de la hanche ou de l'épaule).
 
 const L = { cuisse: 32, tibia: 30, torse: 42, bras: 24, avantBras: 22, cou: 6, tete: 9, pointe: 8 };
+const LAT = { hanche: 6, epaule: 11, pied: 8, main: 13 }; // écart latéral de chaque côté
+const COTE = [1, -1]; // index 0 = côté proche, 1 = côté éloigné
 const JAMBE = L.cuisse + L.tibia; // 62
 const BRAS = L.bras + L.avantBras; // 46
-const LARGEUR = 240;
-const HAUTEUR = 176;
-const SOL = 162; // ordonnée SVG du sol
-const IMAGES = 8; // images entre la pose A et la pose B
-const PAS = 0.14; // secondes par image
-const DIR = { av: [1, 0], ar: [-1, 0], ha: [0, 1], ba: [0, -1] };
+const POLES = { av: [1, 0, 0], ar: [-1, 0, 0], ha: [0, 1, 0], ba: [0, -1, 0] };
+const PERIODE = 3.2; // secondes pour un aller-retour
+
+// --- Outils ----------------------------------------------------------------------------------
 
 const rad = (d) => (d * Math.PI) / 180;
-const pol = (o, a, r) => [o[0] + r * Math.cos(rad(a)), o[1] + r * Math.sin(rad(a))];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const long = (a) => Math.hypot(a[0], a[1], a[2]);
+const dist = (a, b) => long(sub(a, b));
 const lerp = (a, b, t) => a + (b - a) * t;
-const lerpPt = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t)];
-const dist = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]);
+const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const lisser = (t) => t * t * (3 - 2 * t);
 const polaire = (c) => !Array.isArray(c);
-const absolu = (c, ancre) => (polaire(c) ? pol(ancre, c.a, c.r) : c);
 
-// --- Cinématique -----------------------------------------------------------------------------
-
-// Deux segments l1 et l2 de `a` vers `b` ; `indice` (av, ar, ha, ba) dit de quel côté plie l'articulation.
-function ik(a, b, l1, l2, indice) {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const d = Math.hypot(dx, dy);
+// Deux segments l1 et l2 de `a` vers `b` ; `pole` dit de quel côté plie l'articulation.
+function ik(a, b, l1, l2, pole) {
+  const d = sub(b, a);
+  const dd = long(d);
   const portee = l1 + l2;
-  const u = d < 1e-9 ? [0, -1] : [dx / d, dy / d];
-  if (d >= portee - 0.01) {
-    return { joint: [a[0] + u[0] * l1, a[1] + u[1] * l1], fin: [a[0] + u[0] * portee, a[1] + u[1] * portee] };
-  }
-  const dd = Math.max(d, Math.abs(l1 - l2) + 0.01);
-  const x = (l1 * l1 - l2 * l2 + dd * dd) / (2 * dd);
+  const u = dd < 1e-9 ? [0, -1, 0] : mul(d, 1 / dd);
+  if (dd >= portee - 0.01) return { joint: add(a, mul(u, l1)), fin: add(a, mul(u, portee)) };
+  const e = Math.max(dd, Math.abs(l1 - l2) + 0.01);
+  const x = (l1 * l1 - l2 * l2 + e * e) / (2 * e);
   const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-  const base = [a[0] + u[0] * x, a[1] + u[1] * x];
-  const perp = [-u[1], u[0]];
-  const c1 = [base[0] + perp[0] * h, base[1] + perp[1] * h];
-  const c2 = [base[0] - perp[0] * h, base[1] - perp[1] * h];
-  const milieu = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const v = DIR[indice];
-  const score = (c) => (c[0] - milieu[0]) * v[0] + (c[1] - milieu[1]) * v[1];
-  return { joint: score(c1) >= score(c2) ? c1 : c2, fin: b };
+  let v = sub(pole, mul(u, dot(pole, u)));
+  if (long(v) < 1e-3) v = sub([0, 0, 1], mul(u, u[2]));
+  return { joint: add(add(a, mul(u, x)), mul(v, h / long(v))), fin: b };
 }
+
+// --- Poses -----------------------------------------------------------------------------------
 
 function normaliser(p) {
   const p0 = p.p?.[0] ?? [p.h[0], 0];
   const m0 = p.m?.[0] ?? { a: -90, r: BRAS };
   return {
-    h: p.h, b: p.b, t: p.t ?? p.b, d: p.d ?? 0,
-    p: [p0, p.p?.[1] ?? p0],
-    m: [m0, p.m?.[1] ?? m0],
-    g: p.g ?? ['av', 'av'],
-    c: p.c ?? ['ba', 'ba'],
+    h: [p.h[0], p.h[1], p.h[2] ?? 0], b: p.b, t: p.t ?? p.b, d: p.d ?? 0,
+    p: [p0, p.p?.[1] ?? p0], m: [m0, p.m?.[1] ?? m0],
+    g: p.g ?? ['av', 'av'], c: p.c ?? ['ba', 'ba'],
   };
+}
+
+function ossature(n) {
+  const r = rad(n.b);
+  const ec = [n.h[0] + L.torse * Math.cos(r), n.h[1] + L.torse * Math.sin(r), n.h[2]];
+  return {
+    hc: n.h, ec,
+    hanches: COTE.map((c) => [n.h[0], n.h[1], n.h[2] + c * LAT.hanche]),
+    epaules: COTE.map((c) => [ec[0], ec[1], ec[2] + c * LAT.epaule]),
+  };
+}
+
+const absolu = (c, ancre, zDef) => (polaire(c)
+  ? [ancre[0] + c.r * Math.cos(rad(c.a)), ancre[1] + c.r * Math.sin(rad(c.a)), c.z ?? ancre[2]]
+  : [c[0], c[1], c[2] ?? zDef]);
+const zPied = (n, i) => n.h[2] + COTE[i] * LAT.pied;
+const zMain = (n, i) => n.h[2] + COTE[i] * LAT.main;
+
+function squelette(n) {
+  const o = ossature(n);
+  const dir = [Math.cos(rad(n.b)), Math.sin(rad(n.b)), 0];
+  const normale = [-dir[1], dir[0], 0];
+  const milieu = add(add(o.hc, mul(dir, L.torse / 2)), mul(normale, n.d));
+  const rt = rad(n.t);
+  const tete = add(o.ec, [Math.cos(rt) * (L.cou + L.tete), Math.sin(rt) * (L.cou + L.tete), 0]);
+  const jambes = [0, 1].map((i) => {
+    const r = ik(o.hanches[i], absolu(n.p[i], o.hanches[i], zPied(n, i)), L.cuisse, L.tibia, POLES[n.g[i]]);
+    const s = sub(r.fin, r.joint);
+    const k = long(s) || 1;
+    let pointe = [r.fin[0] - (s[1] / k) * L.pointe, r.fin[1] + (s[0] / k) * L.pointe, r.fin[2]];
+    // Jambe à plat : le dessus du pied prolonge le tibia.
+    if (pointe[1] < -0.5) pointe = [r.fin[0] + (s[0] / k) * L.pointe, Math.max(0, r.fin[1] + (s[1] / k) * L.pointe), r.fin[2]];
+    return { ...r, pointe };
+  });
+  const bras = [0, 1].map((i) => ik(o.epaules[i], absolu(n.m[i], o.epaules[i], zMain(n, i)), L.bras, L.avantBras, POLES[n.c[i]]));
+  return { ...o, milieu, tete, jambes, bras };
 }
 
 // Remplace les mains désignées par un nom (genou0, pied0...) par une position.
 function resoudre(n) {
   if (!n.m.some((c) => typeof c === 'string')) return n;
-  const jambes = n.p.map((c, i) => ik(n.h, absolu(c, n.h), L.cuisse, L.tibia, n.g[i]));
-  const jetons = { genou0: jambes[0].joint, genou1: jambes[1].joint, pied0: jambes[0].fin, pied1: jambes[1].fin };
+  const s = squelette({ ...n, m: n.m.map((c) => (typeof c === 'string' ? [n.h[0], n.h[1]] : c)) });
+  const jetons = { genou0: s.jambes[0].joint, genou1: s.jambes[1].joint, pied0: s.jambes[0].fin, pied1: s.jambes[1].fin };
   return { ...n, m: n.m.map((c) => (typeof c === 'string' ? jetons[c] : c)) };
 }
 
-const epauleDe = (n) => pol(n.h, n.b, L.torse);
-
-function squelette(n) {
-  const hanche = n.h;
-  const epaule = epauleDe(n);
-  const dos = pol(hanche, n.b, L.torse / 2);
-  const normale = [-Math.sin(rad(n.b)), Math.cos(rad(n.b))];
-  const milieu = [dos[0] + normale[0] * n.d, dos[1] + normale[1] * n.d];
-  const cou = pol(epaule, n.t, L.cou);
-  const tete = pol(epaule, n.t, L.cou + L.tete);
-  const jambes = n.p.map((c, i) => {
-    const r = ik(hanche, absolu(c, hanche), L.cuisse, L.tibia, n.g[i]);
-    const sens = [r.fin[0] - r.joint[0], r.fin[1] - r.joint[1]];
-    const nrm = Math.hypot(sens[0], sens[1]) || 1;
-    // Le pied est perpendiculaire au tibia ; si la jambe est à plat (genou au sol, à plat ventre),
-    // le dessus du pied prolonge le tibia.
-    let pointe = [r.fin[0] - (sens[1] / nrm) * L.pointe, r.fin[1] + (sens[0] / nrm) * L.pointe];
-    if (pointe[1] < -0.5) pointe = [r.fin[0] + (sens[0] / nrm) * L.pointe, Math.max(0, r.fin[1] + (sens[1] / nrm) * L.pointe)];
-    return { ...r, pointe };
-  });
-  const bras = n.m.map((c, i) => ik(epaule, absolu(c, epaule), L.bras, L.avantBras, n.c[i]));
-  return { hanche, epaule, milieu, cou, tete, jambes, bras };
-}
-
-function melange(c1, c2, t, ancre1, ancre2) {
-  if (polaire(c1) && polaire(c2)) return { a: lerp(c1.a, c2.a, t), r: lerp(c1.r, c2.r, t) };
-  return lerpPt(absolu(c1, ancre1), absolu(c2, ancre2), t);
+function melange(c1, c2, t, anc1, anc2, z1, z2) {
+  if (polaire(c1) && polaire(c2) && c1.z === undefined && c2.z === undefined) return { a: lerp(c1.a, c2.a, t), r: lerp(c1.r, c2.r, t) };
+  return lerp3(absolu(c1, anc1, z1), absolu(c2, anc2, z2), t);
 }
 
 function imageEntre(A, B, t) {
-  const eA = epauleDe(A);
-  const eB = epauleDe(B);
+  const oA = ossature(A);
+  const oB = ossature(B);
   return {
-    h: lerpPt(A.h, B.h, t), b: lerp(A.b, B.b, t), t: lerp(A.t, B.t, t), d: lerp(A.d, B.d, t),
-    p: [0, 1].map((i) => melange(A.p[i], B.p[i], t, A.h, B.h)),
-    m: [0, 1].map((i) => melange(A.m[i], B.m[i], t, eA, eB)),
+    h: lerp3(A.h, B.h, t), b: lerp(A.b, B.b, t), t: lerp(A.t, B.t, t), d: lerp(A.d, B.d, t),
+    p: [0, 1].map((i) => melange(A.p[i], B.p[i], t, oA.hanches[i], oB.hanches[i], zPied(A, i), zPied(B, i))),
+    m: [0, 1].map((i) => melange(A.m[i], B.m[i], t, oA.epaules[i], oB.epaules[i], zMain(A, i), zMain(B, i))),
     g: A.g, c: A.c,
   };
 }
 
-const lisser = (t) => t * t * (3 - 2 * t);
-// A -> B, pause, B -> A, pause.
-const INSTANTS = (() => {
-  const v = [];
-  for (let i = 0; i <= IMAGES; i++) v.push(lisser(i / IMAGES));
-  v.push(1, 1);
-  for (let i = IMAGES - 1; i >= 0; i--) v.push(lisser(i / IMAGES));
-  v.push(0, 0);
-  return v;
-})();
-
-const ZONES = {
-  epaule: (s) => s.epaule,
-  hanche: (s) => s.hanche,
-  fessiers: (s) => s.hanche,
-  poitrine: (s) => lerpPt(s.hanche, s.epaule, 0.85),
-  dos: (s) => s.milieu,
-  ventre: (s) => lerpPt(s.hanche, s.epaule, 0.3),
-  cuisse: (s) => lerpPt(s.hanche, s.jambes[0].joint, 0.5),
-  mollet: (s) => lerpPt(s.jambes[0].joint, s.jambes[0].fin, 0.5),
-  bras: (s) => lerpPt(s.epaule, s.bras[0].joint, 0.5),
-  corps: (s) => lerpPt(s.hanche, s.epaule, 0.5),
-};
-
-// --- Poses -----------------------------------------------------------------------------------
+// --- Les 53 exercices ------------------------------------------------------------------------
 
 const X = 120;
 const debout = (x = X, o = {}) => ({ h: [x, 62], b: 90, p: [[x, 0]], ...o });
@@ -228,12 +212,12 @@ const DEFS = {
 
   // --- Prévention épaule
   rotation_externe_elastique: {
-    A: debout(X, { m: [[X + 22, 80]] }), B: debout(X, { m: [[X - 20, 84]] }),
-    liens: [{ de: [X + 70, 80], a: 'main0' }], zone: 'epaule', note: 'Coude collé, tourne l\'avant-bras',
+    A: debout(X, { m: [[X + 22, 80, 13]] }), B: debout(X, { m: [[X + 4, 80, 40]] }),
+    liens: [{ de: [X + 6, 80, -30], a: 'main0' }], zone: 'epaule', note: 'Coude collé, tourne l\'avant-bras',
   },
   rotation_interne_elastique: {
-    A: debout(X, { m: [[X - 20, 84]] }), B: debout(X, { m: [[X + 22, 80]] }),
-    liens: [{ de: [X - 70, 80], a: 'main0' }], zone: 'epaule', note: 'Ramène l\'avant-bras vers le ventre',
+    A: debout(X, { m: [[X + 4, 80, 40]] }), B: debout(X, { m: [[X + 22, 80, 13]] }),
+    liens: [{ de: [X + 6, 80, 46], a: 'main0' }], zone: 'epaule', note: 'Ramène l\'avant-bras vers le ventre',
   },
   face_pull_elastique: {
     A: debout(X, { m: [[X + 46, 104]] }), B: debout(X, { m: [[X + 6, 110]], c: ['ar', 'ar'] }),
@@ -264,7 +248,8 @@ const DEFS = {
     A: planche(46), B: planche(12), zone: 'bras', fleches: [{ de: [152, 78], vers: [152, 36] }], note: 'Mains rapprochées en diamant',
   },
   pompes_archer: {
-    A: { ...planche(46), m: [[125, 0], [125, 0]], c: ['ar', 'ha'] }, B: { ...planche(12), m: [[125, 0], [152, 0]], c: ['ar', 'ha'] },
+    A: { ...planche(46), m: [[125, 0, 13], [125, 0, -13]], c: ['ar', 'ha'] },
+    B: { ...planche(12), m: [[125, 0, 13], [125, 0, -46]], c: ['ar', 'ha'] },
     zone: 'poitrine', note: 'Un bras plié, l\'autre tendu',
   },
 
@@ -355,14 +340,14 @@ const DEFS = {
     zone: 'mollet', note: 'Petits pas très rapides',
   },
   sauts_lateraux: {
-    A: { h: [X, 48], b: 80, p: [[X, 0]], m: [{ a: -60, r: 40 }] },
-    B: { h: [X, 74], b: 92, p: [[X, 12]], m: [{ a: 55, r: BRAS }] },
-    zone: 'cuisse', fleches: [{ de: [X + 44, 64], vers: [X + 44, 98] }], note: 'Saute d\'un pied sur l\'autre',
+    A: { h: [X, 48, -20], b: 80, p: [[X, 0]], m: [{ a: -60, r: 40 }] },
+    B: { h: [X, 76, 20], b: 92, p: [[X, 12]], m: [{ a: 55, r: BRAS }] },
+    zone: 'cuisse', fleches: [{ de: [X, 70, -34], vers: [X, 70, 34] }], note: 'Saute d\'un pied sur l\'autre',
   },
   fentes_laterales_dynamiques: {
     A: debout(X, { m: [{ a: 0, r: 30 }] }),
-    B: { h: [X + 4, 40], b: 86, p: [[X + 32, 0], [X - 32, 0]], m: [{ a: 0, r: 30 }] },
-    zone: 'cuisse', fleches: [{ de: [X - 50, 80], vers: [X - 50, 46] }], note: 'Grand pas sur le côté, assieds-toi',
+    B: { h: [X, 40, 14], b: 88, p: [[X, 0, 36], [X, 0, -26]], m: [{ a: 0, r: 30 }] },
+    zone: 'cuisse', fleches: [{ de: [X, 96, -10], vers: [X, 96, 40] }], note: 'Grand pas sur le côté, assieds-toi',
   },
   saut_squat: {
     A: { h: [X - 22, 34], b: 62, p: [[X, 0]], m: [{ a: -120, r: BRAS }] },
@@ -370,14 +355,15 @@ const DEFS = {
     zone: 'cuisse', fleches: [{ de: [X + 50, 70], vers: [X + 50, 104] }], note: 'Descends, puis saute haut',
   },
   shuffle: {
-    A: { h: [X - 6, 48], b: 78, p: [[X - 26, 0], [X + 16, 0]], m: [{ a: -30, r: 40 }] },
-    B: { h: [X + 8, 48], b: 78, p: [[X - 12, 0], [X + 30, 0]], m: [{ a: -30, r: 40 }] },
-    zone: 'mollet', fleches: [{ de: [X - 44, 118], vers: [X + 44, 118] }], note: 'Pas chassés, reste bas',
+    A: { h: [X, 48, -24], b: 78, p: [[X, 0, -10], [X, 0, -38]], m: [{ a: -30, r: 40 }] },
+    B: { h: [X, 48, 24], b: 78, p: [[X, 0, 38], [X, 0, 10]], m: [{ a: -30, r: 40 }] },
+    zone: 'mollet', fleches: [{ de: [X, 112, -40], vers: [X, 112, 40] }], note: 'Pas chassés, reste bas',
   },
 
   // --- Cardio
   jumping_jacks: {
-    A: debout(X), B: { h: [X, 72], b: 90, p: [[X + 22, 14], [X - 22, 14]], m: [{ a: 55, r: BRAS }, { a: -235, r: BRAS }] },
+    A: debout(X),
+    B: { h: [X, 76], b: 90, p: [[X, 22, 32], [X, 22, -32]], m: [[X, 150, 40], [X, 150, -40]] },
     zone: 'corps', note: 'Écarte jambes et bras en sautant',
   },
   mountain_climbers: {
@@ -398,119 +384,338 @@ const DEFS = {
     zone: 'cuisse', note: 'Talons vers les fesses, alterne',
   },
   patineur: {
-    A: { h: [X - 8, 50], b: 75, t: 70, p: [[X - 44, 10], [X + 4, 0]], m: [{ a: -20, r: 44 }, { a: -160, r: 44 }] },
-    B: { h: [X + 8, 50], b: 75, t: 70, p: [[X - 4, 0], [X + 44, 10]], m: [{ a: -160, r: 44 }, { a: -20, r: 44 }] },
-    zone: 'cuisse', note: 'Saute d\'une jambe sur l\'autre',
+    A: { h: [X, 50, -26], b: 75, t: 70, p: [[X - 34, 8, -8], [X, 0, -26]], m: [{ a: -20, r: 44 }, { a: -160, r: 44 }] },
+    B: { h: [X, 50, 26], b: 75, t: 70, p: [[X, 0, 26], [X - 34, 8, 8]], m: [{ a: -160, r: 44 }, { a: -20, r: 44 }] },
+    zone: 'cuisse', fleches: [{ de: [X, 120, -34], vers: [X, 120, 34] }], note: 'Saute d\'une jambe sur l\'autre',
   },
   planche_jacks: {
     A: planche(46), B: { ...planche(46), p: [[30, 14]] }, zone: 'ventre', note: 'Les pieds sautent, bras fixes',
   },
 };
 
-// --- Rendu -----------------------------------------------------------------------------------
+// --- Préparation et mesures ------------------------------------------------------------------
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const pt = (p) => `${p[0].toFixed(1)},${(SOL - p[1]).toFixed(1)}`;
-const pts = (liste) => liste.map(pt).join(' ');
-
+const cache = new Map();
 function preparer(id) {
   const def = DEFS[id];
   if (!def) throw new Error(`Schéma inconnu : ${id}`);
-  return { def, A: resoudre(normaliser(def.A)), B: resoudre(normaliser(def.B)) };
+  if (!cache.has(id)) cache.set(id, { def, A: resoudre(normaliser(def.A)), B: resoudre(normaliser(def.B)) });
+  return cache.get(id);
 }
 
-const parties = (s) => ({
-  torse: [s.hanche, s.milieu, s.epaule, s.cou],
-  jambe0: [s.hanche, s.jambes[0].joint, s.jambes[0].fin, s.jambes[0].pointe],
-  jambe1: [s.hanche, s.jambes[1].joint, s.jambes[1].fin, s.jambes[1].pointe],
-  bras0: [s.epaule, s.bras[0].joint, s.bras[0].fin],
-  bras1: [s.epaule, s.bras[1].joint, s.bras[1].fin],
-});
+const corps = (id, s) => {
+  const { A, B } = preparer(id);
+  return squelette(imageEntre(A, B, s));
+};
 
-const TRAIT = 'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"';
-const ACCENT = 'var(--accent, #e8590c)';
+const ZONES = {
+  epaule: (s) => s.epaules[0],
+  hanche: (s) => s.hanches[0],
+  fessiers: (s) => s.hc,
+  poitrine: (s) => lerp3(s.hc, s.ec, 0.85),
+  dos: (s) => s.milieu,
+  ventre: (s) => lerp3(s.hc, s.ec, 0.3),
+  cuisse: (s) => lerp3(s.hanches[0], s.jambes[0].joint, 0.5),
+  mollet: (s) => lerp3(s.jambes[0].joint, s.jambes[0].fin, 0.5),
+  bras: (s) => lerp3(s.epaules[0], s.bras[0].joint, 0.5),
+  corps: (s) => lerp3(s.hc, s.ec, 0.5),
+};
 
-export function schemaSvg(id) {
-  const { def, A, B } = preparer(id);
-  const statique = def.statique === true;
-  const images = (statique ? [0] : INSTANTS).map((t) => squelette(imageEntre(A, B, t)));
-  const sA = squelette(A);
-  const sB = squelette(B);
-  const duree = (images.length * PAS).toFixed(2);
-  const anime = (attr, valeurs) => (statique
-    ? ''
-    : `<animate attributeName="${attr}" dur="${duree}s" repeatCount="indefinite" values="${valeurs.join(';')}"/>`);
-
-  const forme = (cle, largeur, opacite = 1) => {
-    const liste = images.map((s) => pts(parties(s)[cle]));
-    const op = opacite === 1 ? '' : ` opacity="${opacite}"`;
-    return `<polyline ${TRAIT} stroke-width="${largeur}"${op} points="${liste[0]}">${anime('points', liste)}</polyline>`;
-  };
-  const fantome = (s, opacite) => Object.values(parties(s))
-    .map((l) => `<polyline ${TRAIT} stroke-width="5" opacity="${opacite}" points="${pts(l)}"/>`).join('');
-
-  const zoneImages = images.map((s) => pt(ZONES[def.zone](s)).split(','));
-  const zone = `<circle class="zone" r="13" fill="${ACCENT}" cx="${zoneImages[0][0]}" cy="${zoneImages[0][1]}">`
-    + `${anime('cx', zoneImages.map((z) => z[0]))}${anime('cy', zoneImages.map((z) => z[1]))}</circle>`;
-  const teteImages = images.map((s) => pt(s.tete).split(','));
-  const tete = `<circle ${TRAIT} stroke-width="4" r="${L.tete}" cx="${teteImages[0][0]}" cy="${teteImages[0][1]}">`
-    + `${anime('cx', teteImages.map((z) => z[0]))}${anime('cy', teteImages.map((z) => z[1]))}</circle>`;
-
-  const decor = (def.deco ?? []).map((d) => {
-    if (d.mur !== undefined) return `<line x1="${d.mur}" y1="${SOL}" x2="${d.mur}" y2="${SOL - 138}" stroke="currentColor" stroke-width="6" opacity=".35"/>`;
-    const [x0, y0, x1, y1] = d.rect;
-    return `<rect x="${x0}" y="${SOL - y1}" width="${x1 - x0}" height="${y1 - y0}" rx="2" fill="currentColor" opacity=".3"/>`;
-  }).join('');
-
-  const liens = (def.liens ?? []).map((l) => {
-    const liste = images.map((s) => `${pt(l.de)} ${pt(s.bras[Number(l.a.slice(-1))].fin)}`);
-    return `<polyline fill="none" stroke="${ACCENT}" stroke-width="2.5" stroke-dasharray="5 3" points="${liste[0]}">${anime('points', liste)}</polyline>`
-      + `<circle cx="${pt(l.de).split(',')[0]}" cy="${pt(l.de).split(',')[1]}" r="3.5" fill="${ACCENT}"/>`;
-  }).join('');
-
-  const marqueur = `fl-${id}`;
-  const fleches = (def.fleches ?? []).map((f) => `<line x1="${pt(f.de).split(',')[0]}" y1="${pt(f.de).split(',')[1]}" x2="${pt(f.vers).split(',')[0]}" y2="${pt(f.vers).split(',')[1]}" `
-    + `stroke="${ACCENT}" stroke-width="3" stroke-linecap="round" marker-end="url(#${marqueur})"/>`).join('');
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${LARGEUR} ${HAUTEUR}" role="img" aria-label="Schéma animé : ${esc(def.note)}" width="100%" height="100%">`
-    + `<defs><marker id="${marqueur}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${ACCENT}"/></marker></defs>`
-    + '<style>@keyframes pulse-zone{0%,100%{opacity:.12}50%{opacity:.38}}.zone{animation:pulse-zone 1.8s ease-in-out infinite}</style>'
-    + `<line x1="6" y1="${SOL}" x2="${LARGEUR - 6}" y2="${SOL}" stroke="currentColor" stroke-width="2" opacity=".4"/>`
-    + `${decor}${statique ? '' : fantome(sA, 0.12) + fantome(sB, 0.12)}${zone}`
-    + `${forme('jambe1', 5, 0.5)}${forme('bras1', 5, 0.5)}${forme('torse', 7)}${forme('jambe0', 6)}${forme('bras0', 6)}${tete}`
-    + `${liens}${fleches}`
-    + `<text x="8" y="${HAUTEUR - 4}" font-size="11" fill="currentColor" opacity=".9">${esc(def.note)}</text></svg>`;
-}
-
-// --- Vérifications (utilisées par les tests) --------------------------------------------------
+const points = (s) => [
+  ['hanche', s.hc], ['epaule', s.ec], ['dos', s.milieu], ['tete', s.tete],
+  ['tete-b', [s.tete[0], s.tete[1] - L.tete, s.tete[2]]],
+  ...s.hanches.map((p, i) => [`hanche${i}`, p]), ...s.epaules.map((p, i) => [`epaule${i}`, p]),
+  ...s.jambes.flatMap((j, i) => [[`genou${i}`, j.joint], [`pied${i}`, j.fin], [`pointe${i}`, j.pointe]]),
+  ...s.bras.flatMap((b, i) => [[`coude${i}`, b.joint], [`main${i}`, b.fin]]),
+];
 
 export function diagnostiquerSchema(id) {
   const { def, A, B } = preparer(id);
-  const nommes = (s) => [
-    ['hanche', s.hanche], ['epaule', s.epaule], ['dos', s.milieu], ['tete', s.tete],
-    ['tete-g', [s.tete[0] - L.tete, s.tete[1]]], ['tete-d', [s.tete[0] + L.tete, s.tete[1]]],
-    ['tete-h', [s.tete[0], s.tete[1] + L.tete]], ['tete-b', [s.tete[0], s.tete[1] - L.tete]],
-    ...s.jambes.flatMap((j, i) => [[`genou${i}`, j.joint], [`pied${i}`, j.fin], [`pointe${i}`, j.pointe]]),
-    ...s.bras.flatMap((b, i) => [[`coude${i}`, b.joint], [`main${i}`, b.fin]]),
-  ];
-  const points = (s) => nommes(s).map(([, p]) => p);
   const horsLimites = [];
-  INSTANTS.forEach((t, i) => {
-    nommes(squelette(imageEntre(A, B, t))).forEach(([nom, p]) => {
-      if (p[0] < 4 || p[0] > LARGEUR - 4 || p[1] < -2 || p[1] > SOL - 4) horsLimites.push({ image: i, nom, x: +p[0].toFixed(1), y: +p[1].toFixed(1) });
+  let ecartLongueur = 0;
+  for (let k = 0; k <= 20; k++) {
+    const s = corps(id, k / 20);
+    points(s).forEach(([nom, p]) => { if (p[1] < -2) horsLimites.push({ s: k / 20, nom, y: +p[1].toFixed(1) }); });
+    s.jambes.forEach((j, i) => {
+      ecartLongueur = Math.max(ecartLongueur, Math.abs(dist(s.hanches[i], j.joint) - L.cuisse), Math.abs(dist(j.joint, j.fin) - L.tibia));
     });
-  });
-  const contactsInatteignables = [];
-  for (const [nom, n] of [['A', A], ['B', B]]) {
-    n.p.forEach((c, i) => {
-      if (!polaire(c) && Math.abs(c[1]) < 0.01 && dist(n.h, c) > JAMBE + 0.8) contactsInatteignables.push({ pose: nom, pied: i, distance: +dist(n.h, c).toFixed(1) });
-    });
-    n.m.forEach((c, i) => {
-      if (!polaire(c) && Math.abs(c[1]) < 0.01 && dist(epauleDe(n), c) > BRAS + 0.8) contactsInatteignables.push({ pose: nom, main: i, distance: +dist(epauleDe(n), c).toFixed(1) });
+    s.bras.forEach((b, i) => {
+      ecartLongueur = Math.max(ecartLongueur, Math.abs(dist(s.epaules[i], b.joint) - L.bras), Math.abs(dist(b.joint, b.fin) - L.avantBras));
     });
   }
-  const pa = points(squelette(A));
-  const pb = points(squelette(B));
-  const ecartAB = Math.max(...pa.map((p, i) => dist(p, pb[i])));
-  return { statique: def.statique === true, horsLimites, contactsInatteignables, ecartAB, note: def.note, zone: def.zone };
+  const contactsInatteignables = [];
+  for (const [nom, n] of [['A', A], ['B', B]]) {
+    const o = ossature(n);
+    [0, 1].forEach((i) => {
+      const cp = n.p[i];
+      if (!polaire(cp) && Math.abs(cp[1]) < 0.01 && dist(o.hanches[i], absolu(cp, o.hanches[i], zPied(n, i))) > JAMBE + 0.8) contactsInatteignables.push({ pose: nom, pied: i });
+      const cm = n.m[i];
+      if (!polaire(cm) && Math.abs(cm[1]) < 0.01 && dist(o.epaules[i], absolu(cm, o.epaules[i], zMain(n, i))) > BRAS + 0.8) contactsInatteignables.push({ pose: nom, main: i });
+    });
+  }
+  const pa = points(corps(id, 0));
+  const pb = points(corps(id, 1));
+  const ecartAB = Math.max(...pa.map(([, p], i) => dist(p, pb[i][1])));
+  return { statique: def.statique === true, horsLimites, contactsInatteignables, ecartLongueur, ecartAB, note: def.note, zone: def.zone };
+}
+
+// --- Caméra et rendu -------------------------------------------------------------------------
+
+// Cadrage fixe par exercice : centre et rayon qui contiennent tout le mouvement, quel que soit l'angle.
+const cadrages = new Map();
+function cadrage(id) {
+  if (cadrages.has(id)) return cadrages.get(id);
+  const { def } = preparer(id);
+  const pts = [];
+  for (const s of [0, 0.25, 0.5, 0.75, 1]) points(corps(id, s)).forEach(([, p]) => pts.push(p));
+  (def.deco ?? []).forEach((d) => { if (d.mur !== undefined) pts.push([d.mur, 0, 0], [d.mur, 120, 0]); });
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const ymin = Math.min(0, ...ys);
+  const ymax = Math.max(...ys);
+  const rh = Math.max(40, ...pts.map((p) => Math.hypot(p[0] - cx, p[2])));
+  const c = { cx, cy: (ymin + ymax) / 2, vh: ymax - ymin, rh };
+  cadrages.set(id, c);
+  return c;
+}
+
+function camera(id, yaw, W, H) {
+  const c = cadrage(id);
+  const pitch = 0.26;
+  const k = Math.min((0.5 * W) / c.rh, (0.5 * H) / (c.vh / 2 + c.rh * Math.sin(pitch) + 4));
+  return { ...c, yaw, pitch, k, W, H, D: 6 * (c.rh + c.vh) };
+}
+
+function projeter(p, cam) {
+  const x = p[0] - cam.cx;
+  const y = p[1] - cam.cy;
+  const cy = Math.cos(cam.yaw);
+  const sy = Math.sin(cam.yaw);
+  const x1 = x * cy + p[2] * sy;
+  const z1 = -x * sy + p[2] * cy;
+  const y2 = y * Math.cos(cam.pitch) - z1 * Math.sin(cam.pitch);
+  const z2 = y * Math.sin(cam.pitch) + z1 * Math.cos(cam.pitch);
+  const f = cam.D / (cam.D - z2);
+  return { x: cam.W / 2 + x1 * f * cam.k, y: cam.H / 2 - y2 * f * cam.k, z: z2, f };
+}
+
+const ACCENT = '#fb923c';
+
+function tube(c, a, b, ra, rb, couleur) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const nx = -dy / d;
+  const ny = dx / d;
+  c.fillStyle = couleur;
+  c.strokeStyle = 'rgba(0,0,0,.5)';
+  c.lineWidth = 1.2;
+  c.beginPath();
+  c.moveTo(a.x + nx * ra, a.y + ny * ra);
+  c.lineTo(b.x + nx * rb, b.y + ny * rb);
+  c.lineTo(b.x - nx * rb, b.y - ny * rb);
+  c.lineTo(a.x - nx * ra, a.y - ny * ra);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  [[a, ra], [b, rb]].forEach(([p, r]) => { c.beginPath(); c.arc(p.x, p.y, r, 0, 2 * Math.PI); c.fill(); });
+  c.strokeStyle = 'rgba(255,255,255,.3)';
+  c.lineWidth = Math.max(1, (ra + rb) * 0.35);
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(a.x + nx * ra * 0.35, a.y + ny * ra * 0.35);
+  c.lineTo(b.x + nx * rb * 0.35, b.y + ny * rb * 0.35);
+  c.stroke();
+}
+
+function polygone(c, pts, remplissage, trait) {
+  c.beginPath();
+  pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+  c.closePath();
+  c.fillStyle = remplissage;
+  c.fill();
+  if (trait) { c.strokeStyle = trait; c.lineWidth = 1.2; c.stroke(); }
+}
+
+export function dessinerScene(c, id, s, yaw, W, H, t = 0) {
+  const { def } = preparer(id);
+  const cam = camera(id, yaw, W, H);
+  const sq = corps(id, s);
+  const P = (p) => projeter(p, cam);
+  const k = cam.k;
+  const ton = (z) => `hsl(172 72% ${Math.round(30 + 32 * Math.min(1, Math.max(0, z / (cam.rh * 2) + 0.5)))}%)`;
+
+  c.clearRect(0, 0, W, H);
+
+  // Sol et ombre
+  const rs = Math.max(cam.rh * 1.15, 60);
+  const cercle = (r, n = 40) => Array.from({ length: n }, (_, i) => P([cam.cx + r * Math.cos((i / n) * 2 * Math.PI), 0, r * Math.sin((i / n) * 2 * Math.PI)]));
+  polygone(c, cercle(rs), 'rgba(45,212,191,.09)', 'rgba(45,212,191,.45)');
+  polygone(c, cercle(rs * 0.55), 'rgba(45,212,191,.05)', 'rgba(45,212,191,.22)');
+  polygone(c, Array.from({ length: 24 }, (_, i) => P([sq.hc[0] + 38 * Math.cos((i / 24) * 2 * Math.PI), 0, 22 * Math.sin((i / 24) * 2 * Math.PI)])), 'rgba(0,0,0,.4)');
+
+  // Éléments dessinés du plus loin au plus proche
+  const items = [];
+  const tubeI = (p, q, ra, rb) => {
+    const a = P(p);
+    const b = P(q);
+    items.push({ z: (a.z + b.z) / 2, f: () => tube(c, a, b, ra * a.f * k, rb * b.f * k, ton((a.z + b.z) / 2)) });
+  };
+  const bille = (p, r, couleur) => {
+    const a = P(p);
+    items.push({ z: a.z, f: () => { c.beginPath(); c.arc(a.x, a.y, r * a.f * k, 0, 2 * Math.PI); c.fillStyle = couleur ?? ton(a.z); c.fill(); c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1.2; c.stroke(); } });
+  };
+
+  const [H0, H1] = sq.hanches;
+  const [E0, E1] = sq.epaules;
+  const milieu = (z) => [sq.milieu[0], sq.milieu[1], z];
+  const torse = [E0, milieu(LAT.epaule - 1), H0, H1, milieu(-LAT.epaule + 1), E1].map(P);
+  items.push({ z: torse.reduce((a, p) => a + p.z, 0) / torse.length, f: () => polygone(c, torse, ton(torse.reduce((a, p) => a + p.z, 0) / torse.length), 'rgba(0,0,0,.5)') });
+  tubeI(sq.ec, [sq.tete[0], sq.tete[1], sq.tete[2]], 3.6, 3.4);
+  sq.jambes.forEach((j, i) => {
+    tubeI(sq.hanches[i], j.joint, 7, 5.6);
+    tubeI(j.joint, j.fin, 5.6, 4.2);
+    tubeI(j.fin, j.pointe, 4, 3);
+  });
+  sq.bras.forEach((b, i) => {
+    tubeI(sq.epaules[i], b.joint, 4.8, 4);
+    tubeI(b.joint, b.fin, 4, 3.3);
+    bille(b.fin, 3.8);
+    bille(sq.epaules[i], 5.2);
+  });
+  sq.hanches.forEach((p) => bille(p, 6.4));
+  const teteP = P(sq.tete);
+  items.push({
+    z: teteP.z + 2,
+    f: () => {
+      const r = L.tete * teteP.f * k;
+      const g = c.createRadialGradient(teteP.x - r * 0.35, teteP.y - r * 0.35, r * 0.1, teteP.x, teteP.y, r);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, '#99f6e4');
+      g.addColorStop(1, '#0f766e');
+      c.beginPath();
+      c.arc(teteP.x, teteP.y, r, 0, 2 * Math.PI);
+      c.fillStyle = g;
+      c.fill();
+      c.strokeStyle = 'rgba(0,0,0,.5)';
+      c.lineWidth = 1.2;
+      c.stroke();
+    },
+  });
+
+  // Décor : mur et blocs (planche, marche, chaise)
+  (def.deco ?? []).forEach((d) => {
+    if (d.mur !== undefined) {
+      const q = [[d.mur, 0, -45], [d.mur, 0, 45], [d.mur, 130, 45], [d.mur, 130, -45]].map(P);
+      items.push({ z: q.reduce((a, p) => a + p.z, 0) / 4, f: () => polygone(c, q, 'rgba(255,255,255,.12)', 'rgba(255,255,255,.4)') });
+    } else {
+      const [x0, y0, x1, y1] = d.rect;
+      const zs = 18;
+      const coins = [];
+      for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [-zs, zs]) coins.push([x, y, z]);
+      const faces = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+      faces.forEach((f) => {
+        const q = f.map((i) => P(coins[i]));
+        items.push({ z: q.reduce((a, p) => a + p.z, 0) / 4 - 0.5, f: () => polygone(c, q, 'rgba(255,255,255,.2)', 'rgba(255,255,255,.5)') });
+      });
+    }
+  });
+
+  items.sort((a, b) => a.z - b.z).forEach((it) => it.f());
+
+  // Halo sur le muscle travaillé
+  const zp = P(ZONES[def.zone](sq));
+  const rz = 20 * zp.f * k;
+  const halo = c.createRadialGradient(zp.x, zp.y, 0, zp.x, zp.y, rz);
+  const alpha = 0.55 + 0.25 * Math.sin(t * 4.5);
+  halo.addColorStop(0, `rgba(251,146,60,${alpha})`);
+  halo.addColorStop(1, 'rgba(251,146,60,0)');
+  c.beginPath();
+  c.arc(zp.x, zp.y, rz, 0, 2 * Math.PI);
+  c.fillStyle = halo;
+  c.fill();
+
+  // Élastique
+  (def.liens ?? []).forEach((l) => {
+    const a = P([l.de[0], l.de[1], l.de[2] ?? 0]);
+    const b = P(sq.bras[Number(l.a.slice(-1))].fin);
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 2.5;
+    c.setLineDash([6, 4]);
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
+    c.stroke();
+    c.setLineDash([]);
+    c.beginPath();
+    c.arc(a.x, a.y, 4, 0, 2 * Math.PI);
+    c.fillStyle = ACCENT;
+    c.fill();
+  });
+
+  // Flèches de sens du mouvement
+  (def.fleches ?? []).forEach((f) => {
+    const a = P([f.de[0], f.de[1], f.de[2] ?? 26]);
+    const b = P([f.vers[0], f.vers[1], f.vers[2] ?? 26]);
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    c.strokeStyle = ACCENT;
+    c.fillStyle = ACCENT;
+    c.lineWidth = 3;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x - Math.cos(ang) * 6, b.y - Math.sin(ang) * 6);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(b.x, b.y);
+    c.lineTo(b.x - Math.cos(ang - 0.45) * 12, b.y - Math.sin(ang - 0.45) * 12);
+    c.lineTo(b.x - Math.cos(ang + 0.45) * 12, b.y - Math.sin(ang + 0.45) * 12);
+    c.closePath();
+    c.fill();
+  });
+}
+
+// --- Animation dans la page ------------------------------------------------------------------
+
+// A -> B, pause, B -> A, pause.
+function parametre(t) {
+  const p = (t % PERIODE) / PERIODE;
+  if (p < 0.4) return lisser(p / 0.4);
+  if (p < 0.5) return 1;
+  if (p < 0.9) return lisser(1 - (p - 0.5) / 0.4);
+  return 0;
+}
+
+// Dessine le schéma de l'exercice dans `conteneur` (canevas + légende) et l'anime.
+// L'animation s'arrête d'elle-même quand le conteneur quitte la page.
+export function monterSchema(conteneur, id) {
+  const { def } = preparer(id);
+  const canevas = document.createElement('canvas');
+  canevas.setAttribute('role', 'img');
+  canevas.setAttribute('aria-label', `Schéma animé en 3D : ${def.note}`);
+  const legende = document.createElement('p');
+  legende.className = 'legende';
+  legende.textContent = def.note;
+  conteneur.replaceChildren(canevas, legende);
+  const c = canevas.getContext('2d');
+  const reduit = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const debut = performance.now();
+
+  const image = (maintenant) => {
+    if (!canevas.isConnected) return;
+    const r = canevas.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      const dpr = window.devicePixelRatio || 1;
+      if (canevas.width !== Math.round(r.width * dpr) || canevas.height !== Math.round(r.height * dpr)) {
+        canevas.width = Math.round(r.width * dpr);
+        canevas.height = Math.round(r.height * dpr);
+      }
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const t = reduit ? 0 : (maintenant - debut) / 1000;
+      dessinerScene(c, id, reduit ? 1 : (def.statique ? 0 : parametre(t)), 0.62 + (reduit ? 0 : 0.5 * Math.sin(t * 0.65)), r.width, r.height, t);
+    }
+    if (!reduit) requestAnimationFrame(image);
+  };
+  requestAnimationFrame(image);
 }

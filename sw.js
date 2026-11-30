@@ -1,6 +1,6 @@
-// Service worker : fonctionnement hors ligne.
-// À chaque mise à jour de l'application, augmente le numéro de VERSION pour invalider l'ancien cache.
-const VERSION = 'coach-v2';
+﻿// Service worker : fonctionnement hors ligne.
+// Ã€ chaque mise Ã  jour de l'application, augmente le numÃ©ro de VERSION pour invalider l'ancien cache.
+const VERSION = 'coach-v3';
 
 const FICHIERS = [
   './',
@@ -24,7 +24,7 @@ const FICHIERS = [
 ];
 
 self.addEventListener('install', (event) => {
-  // `cache: 'reload'` contourne le cache HTTP : le nouveau cache ne mélange pas d'anciens fichiers.
+  // `cache: 'reload'` contourne le cache HTTP : le nouveau cache ne mÃ©lange pas d'anciens fichiers.
   event.waitUntil(
     caches.open(VERSION)
       .then((cache) => cache.addAll(FICHIERS.map((f) => new Request(f, { cache: 'reload' }))))
@@ -43,8 +43,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const requete = event.request;
   if (requete.method !== 'GET' || new URL(requete.url).origin !== self.location.origin) return;
-  // Cache d'abord (hors ligne), puis mise à jour en arrière-plan : la visite suivante a la dernière version,
-  // même si on oublie d'augmenter VERSION.
+  // Cache d'abord (hors ligne), puis mise Ã  jour en arriÃ¨re-plan : la visite suivante a la derniÃ¨re version,
+  // mÃªme si on oublie d'augmenter VERSION.
   event.respondWith(
     caches.open(VERSION).then(async (cache) => {
       const trouve = await cache.match(requete);

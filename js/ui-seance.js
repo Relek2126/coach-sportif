@@ -3,7 +3,7 @@
 import { creerDeroule } from './deroule.js';
 import { construirePhases, construireRepos, creerChrono, secondeBip } from './chrono.js';
 import { exerciceParId } from './exercises.js';
-import { schemaSvg } from './schemas.js';
+import { monterSchema } from './schemas.js';
 import { mettreAJourNiveaux } from './progress.js';
 import { esc, iso, NOMS_BLOCS, TYPES } from './ui-commun.js';
 
@@ -169,10 +169,16 @@ function rendreEtape(ctx) {
     boutons = '<button class="bouton grand" data-action="serie-faite">Série faite</button>';
   }
 
+  const suite = ctx.apresRendu;
+  ctx.apresRendu = () => {
+    monterSchema(document.querySelector('[data-schema]'), ex.id);
+    suite?.();
+  };
+
   return `<div class="progression" role="progressbar" aria-valuemin="0" aria-valuemax="${d.total()}" aria-valuenow="${d.index()}"><div style="width:${(d.index() / d.total()) * 100}%"></div></div>`
     + `<p class="doux">Étape ${d.index() + 1}/${d.total()} · ${esc(NOMS_BLOCS[etape.bloc])} · Série ${etape.serie}/${etape.totalSeries}</p>`
     + `<h1>${esc(ex.nom)}</h1>`
-    + `<div class="schema" aria-hidden="true">${schemaSvg(ex.id)}</div>`
+    + `<div class="schema" data-schema="${esc(ex.id)}"></div>`
     + `<p class="cible">${cible}</p>`
     + `<p><span class="etiquette">Niveau ${item.niveau} : ${esc(niveau.label)}</span></p>`
     + `<p>${esc(ex.consigne)}</p>`
