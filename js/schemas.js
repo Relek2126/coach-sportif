@@ -15,6 +15,7 @@ const COTE = [1, -1]; // index 0 = côté proche, 1 = côté éloigné
 const JAMBE = L.cuisse + L.tibia; // 62
 const BRAS = L.bras + L.avantBras; // 46
 const POLES = { av: [1, 0, 0], ar: [-1, 0, 0], ha: [0, 1, 0], ba: [0, -1, 0] };
+const pole = (g) => (Array.isArray(g) ? g : POLES[g]); // sens de pliure : nom ou vecteur [x, y, z]
 const PERIODE = 3.2; // secondes pour un aller-retour
 
 // --- Outils ----------------------------------------------------------------------------------
@@ -29,7 +30,10 @@ const dist = (a, b) => long(sub(a, b));
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const lisser = (t) => t * t * (3 - 2 * t);
-const polaire = (c) => !Array.isArray(c);
+// Une cible est un point [x, y, z], une position polaire {a, r} autour de l'ancre, ou une rotation
+// {o, r, a} autour de l'axe vertical passant par `o` (l'avant-bras pivote autour du coude).
+const tour = (c) => !Array.isArray(c) && c.o !== undefined;
+const polaire = (c) => !Array.isArray(c) && c.o === undefined;
 
 // Deux segments l1 et l2 de `a` vers `b` ; `pole` dit de quel côté plie l'articulation.
 function ik(a, b, l1, l2, pole) {
@@ -68,9 +72,11 @@ function ossature(n) {
   };
 }
 
-const absolu = (c, ancre, zDef) => (polaire(c)
-  ? [ancre[0] + c.r * Math.cos(rad(c.a)), ancre[1] + c.r * Math.sin(rad(c.a)), c.z ?? ancre[2]]
-  : [c[0], c[1], c[2] ?? zDef]);
+const absolu = (c, ancre, zDef) => {
+  if (tour(c)) return [c.o[0] + c.r * Math.cos(rad(c.a)), c.o[1], c.o[2] + c.r * Math.sin(rad(c.a))];
+  if (polaire(c)) return [ancre[0] + c.r * Math.cos(rad(c.a)), ancre[1] + c.r * Math.sin(rad(c.a)), c.z ?? ancre[2]];
+  return [c[0], c[1], c[2] ?? zDef];
+};
 const zPied = (n, i) => n.h[2] + COTE[i] * LAT.pied;
 const zMain = (n, i) => n.h[2] + COTE[i] * LAT.main;
 
@@ -82,7 +88,7 @@ function squelette(n) {
   const rt = rad(n.t);
   const tete = add(o.ec, [Math.cos(rt) * (L.cou + L.tete), Math.sin(rt) * (L.cou + L.tete), 0]);
   const jambes = [0, 1].map((i) => {
-    const r = ik(o.hanches[i], absolu(n.p[i], o.hanches[i], zPied(n, i)), L.cuisse, L.tibia, POLES[n.g[i]]);
+    const r = ik(o.hanches[i], absolu(n.p[i], o.hanches[i], zPied(n, i)), L.cuisse, L.tibia, pole(n.g[i]));
     const s = sub(r.fin, r.joint);
     const k = long(s) || 1;
     let pointe = [r.fin[0] - (s[1] / k) * L.pointe, r.fin[1] + (s[0] / k) * L.pointe, r.fin[2]];
@@ -90,8 +96,8 @@ function squelette(n) {
     if (pointe[1] < -0.5) pointe = [r.fin[0] + (s[0] / k) * L.pointe, Math.max(0, r.fin[1] + (s[1] / k) * L.pointe), r.fin[2]];
     return { ...r, pointe };
   });
-  const bras = [0, 1].map((i) => ik(o.epaules[i], absolu(n.m[i], o.epaules[i], zMain(n, i)), L.bras, L.avantBras, POLES[n.c[i]]));
-  return { ...o, milieu, tete, jambes, bras };
+  const bras = [0, 1].map((i) => ik(o.epaules[i], absolu(n.m[i], o.epaules[i], zMain(n, i)), L.bras, L.avantBras, pole(n.c[i])));
+  return { ...o, milieu, tete, angleTete: n.t, jambes, bras };
 }
 
 // Remplace les mains désignées par un nom (genou0, pied0...) par une position.
@@ -103,6 +109,7 @@ function resoudre(n) {
 }
 
 function melange(c1, c2, t, anc1, anc2, z1, z2) {
+  if (tour(c1) && tour(c2) && c1.o.join() === c2.o.join() && c1.r === c2.r) return { o: c1.o, r: c1.r, a: lerp(c1.a, c2.a, t) };
   if (polaire(c1) && polaire(c2) && c1.z === undefined && c2.z === undefined) return { a: lerp(c1.a, c2.a, t), r: lerp(c1.r, c2.r, t) };
   return lerp3(absolu(c1, anc1, z1), absolu(c2, anc2, z2), t);
 }
@@ -143,6 +150,8 @@ function planche2() {
   const deg = (th * 180) / Math.PI;
   return { h: [fx + 62 * Math.cos(th), 4 + 62 * Math.sin(th)], b: deg, t: deg, p: [[fx, 4]], m: [[ex + 22, 0]], c: ['ba', 'ba'] };
 }
+
+const COUDE = [X, 80, LAT.epaule]; // coude collé au côté du corps, sous l'épaule (bras proche)
 
 const DEFS = {
   // --- Mobilité : échauffement
@@ -211,17 +220,25 @@ const DEFS = {
   },
 
   // --- Prévention épaule
+  // Rotations : le coude reste collé au corps, l'avant-bras pivote. L'élastique est accroché sur un
+  // poteau, du côté opposé au mouvement, et passe devant le ventre.
   rotation_externe_elastique: {
-    A: debout(X, { m: [[X + 22, 80, 13]] }), B: debout(X, { m: [[X + 4, 80, 40]] }),
-    liens: [{ de: [X + 6, 80, -30], a: 'main0' }], zone: 'epaule', note: 'Coude collé, tourne l\'avant-bras',
+    A: debout(X, { m: [{ o: COUDE, r: 22, a: -70 }, { a: -90, r: BRAS }] }),
+    B: debout(X, { m: [{ o: COUDE, r: 22, a: 50 }, { a: -90, r: BRAS }] }),
+    deco: [{ poteau: [X + 10, -60] }], liens: [{ de: [X + 10, 80, -60], a: 'main0' }],
+    zone: 'epaule', note: 'Coude collé, tourne l\'avant-bras',
   },
   rotation_interne_elastique: {
-    A: debout(X, { m: [[X + 4, 80, 40]] }), B: debout(X, { m: [[X + 22, 80, 13]] }),
-    liens: [{ de: [X + 6, 80, 46], a: 'main0' }], zone: 'epaule', note: 'Ramène l\'avant-bras vers le ventre',
+    A: debout(X, { m: [{ o: COUDE, r: 22, a: 50 }, { a: -90, r: BRAS }] }),
+    B: debout(X, { m: [{ o: COUDE, r: 22, a: -70 }, { a: -90, r: BRAS }] }),
+    deco: [{ poteau: [X + 10, 62] }], liens: [{ de: [X + 10, 80, 62], a: 'main0' }],
+    zone: 'epaule', note: 'Ramène l\'avant-bras vers le ventre',
   },
   face_pull_elastique: {
-    A: debout(X, { m: [[X + 46, 104]] }), B: debout(X, { m: [[X + 6, 110]], c: ['ar', 'ar'] }),
-    liens: [{ de: [X + 96, 104], a: 'main0' }], zone: 'epaule', note: 'Tire vers le visage, coudes hauts',
+    A: debout(X, { m: [[X + 46, 104, 13], [X + 46, 104, -13]], c: [[0, 0.35, 1], [0, 0.35, -1]] }),
+    B: debout(X, { m: [[X + 14, 114, 24], [X + 14, 114, -24]], c: [[0, 0.35, 1], [0, 0.35, -1]] }),
+    deco: [{ poteau: [X + 80, 0] }], liens: [{ de: [X + 80, 110, 0], a: 'main0' }, { de: [X + 80, 110, 0], a: 'main1' }],
+    zone: 'epaule', note: 'Tire vers le visage, coudes hauts',
   },
   ytw: {
     A: ventre({ m: [{ a: 0, r: BRAS }] }), B: ventre({ m: [{ a: 28, r: BRAS }] }),
@@ -255,17 +272,22 @@ const DEFS = {
 
   // --- Tirage
   rowing_elastique: {
-    A: charniere({ m: [[X + 62, 84]] }), B: charniere({ m: [[X + 4, 68]] }),
-    liens: [{ de: [X + 112, 84], a: 'main0' }], zone: 'dos', note: 'Tire les coudes vers l\'arrière',
+    A: charniere({ m: [[X + 60, 86, 13], [X + 60, 86, -13]], c: [[-1, 0.2, 0.6], [-1, 0.2, -0.6]] }),
+    B: charniere({ m: [[X + 2, 70, 18], [X + 2, 70, -18]], c: [[-1, 0.2, 0.6], [-1, 0.2, -0.6]] }),
+    deco: [{ poteau: [X + 84, 0] }], liens: [{ de: [X + 84, 84, 0], a: 'main0' }, { de: [X + 84, 84, 0], a: 'main1' }],
+    zone: 'dos', note: 'Tire les coudes vers l\'arrière',
   },
   tirage_vertical_elastique: {
-    A: debout(X, { m: [[X + 14, 150]] }), B: debout(X, { m: [[X + 8, 106]] }),
-    liens: [{ de: [X + 22, 154], a: 'main0' }], zone: 'dos', note: 'Tire vers la poitrine, coudes bas',
+    A: debout(X, { m: [[X + 12, 146, 14], [X + 12, 146, -14]], c: [[0, -1, 0.7], [0, -1, -0.7]] }),
+    B: debout(X, { m: [[X + 10, 106, 18], [X + 10, 106, -18]], c: [[0, -1, 0.7], [0, -1, -0.7]] }),
+    deco: [{ poteau: [X + 30, 0, 152] }], liens: [{ de: [X + 30, 150, 0], a: 'main0' }, { de: [X + 30, 150, 0], a: 'main1' }],
+    zone: 'dos', note: 'Tire vers la poitrine, coudes bas',
   },
   rowing_unilateral_elastique: {
-    A: charniere({ h: [X - 6, 56], p: [[X + 14, 0], [X - 26, 0]], m: [[X + 66, 84], 'genou0'] }),
-    B: charniere({ h: [X - 6, 56], p: [[X + 14, 0], [X - 26, 0]], m: [[X + 8, 68], 'genou0'] }),
-    liens: [{ de: [X + 116, 84], a: 'main0' }], zone: 'dos', note: 'Un bras à la fois',
+    A: charniere({ h: [X - 6, 56], p: [[X + 14, 0], [X - 26, 0]], m: [[X + 64, 86, 13], 'genou1'], c: [[-1, 0.2, 0.6], 'ba'] }),
+    B: charniere({ h: [X - 6, 56], p: [[X + 14, 0], [X - 26, 0]], m: [[X + 6, 70, 18], 'genou1'], c: [[-1, 0.2, 0.6], 'ba'] }),
+    deco: [{ poteau: [X + 84, 0] }], liens: [{ de: [X + 84, 84, 0], a: 'main0' }],
+    zone: 'dos', note: 'Un bras à la fois',
   },
 
   // --- Renfo bas
@@ -456,7 +478,25 @@ export function diagnostiquerSchema(id) {
   const pa = points(corps(id, 0));
   const pb = points(corps(id, 1));
   const ecartAB = Math.max(...pa.map(([, p], i) => dist(p, pb[i][1])));
-  return { statique: def.statique === true, horsLimites, contactsInatteignables, ecartLongueur, ecartAB, note: def.note, zone: def.zone };
+  // Élastique : nombre de poteaux et de bandes, et de combien la bande s'étire entre le départ et l'arrivée.
+  const liens = def.liens ?? [];
+  const sA = corps(id, 0);
+  const sB = corps(id, 1);
+  const etirement = Math.max(0, ...liens.map((l) => {
+    const ancre = [l.de[0], l.de[1], l.de[2] ?? 0];
+    const i = Number(l.a.slice(-1));
+    return Math.abs(dist(ancre, sB.bras[i].fin) - dist(ancre, sA.bras[i].fin));
+  }));
+  let ecartCoude = 0;
+  for (let k = 0; k <= 20; k++) {
+    const s = corps(id, k / 20);
+    const ep = s.epaules[0];
+    ecartCoude = Math.max(ecartCoude, dist(s.bras[0].joint, [ep[0], ep[1] - L.bras, ep[2]]));
+  }
+  return {
+    statique: def.statique === true, horsLimites, contactsInatteignables, ecartLongueur, ecartAB, note: def.note, zone: def.zone,
+    poteaux: (def.deco ?? []).filter((d) => d.poteau).length, bandes: liens.length, etirement, ecartCoude,
+  };
 }
 
 // --- Caméra et rendu -------------------------------------------------------------------------
@@ -468,7 +508,10 @@ function cadrage(id) {
   const { def } = preparer(id);
   const pts = [];
   for (const s of [0, 0.25, 0.5, 0.75, 1]) points(corps(id, s)).forEach(([, p]) => pts.push(p));
-  (def.deco ?? []).forEach((d) => { if (d.mur !== undefined) pts.push([d.mur, 0, 0], [d.mur, 120, 0]); });
+  (def.deco ?? []).forEach((d) => {
+    if (d.mur !== undefined) pts.push([d.mur, 0, 0], [d.mur, 120, 0]);
+    if (d.poteau) pts.push([d.poteau[0], 0, d.poteau[1]], [d.poteau[0], d.poteau[2] ?? 135, d.poteau[1]]);
+  });
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -601,13 +644,30 @@ export function dessinerScene(c, id, s, yaw, W, H, t = 0) {
       c.strokeStyle = 'rgba(0,0,0,.5)';
       c.lineWidth = 1.2;
       c.stroke();
+      // Visière sur le devant du visage : elle montre de quel côté regarde le mannequin.
+      const ang = rad(sq.angleTete - 90);
+      const v = P([sq.tete[0] + L.tete * 0.78 * Math.cos(ang), sq.tete[1] + L.tete * 0.78 * Math.sin(ang), sq.tete[2]]);
+      if (v.z > teteP.z) {
+        c.beginPath();
+        c.ellipse(v.x, v.y, r * 0.62, r * 0.3, 0, 0, 2 * Math.PI);
+        c.fillStyle = 'rgba(8,20,28,.9)';
+        c.fill();
+        c.strokeStyle = '#5eead4';
+        c.lineWidth = 1.4;
+        c.stroke();
+      }
     },
   });
 
   // Décor : mur et blocs (planche, marche, chaise)
   (def.deco ?? []).forEach((d) => {
-    if (d.mur !== undefined) {
-      const q = [[d.mur, 0, -45], [d.mur, 0, 45], [d.mur, 130, 45], [d.mur, 130, -45]].map(P);
+    if (d.poteau) {
+      const [px, pz, ph = 135] = d.poteau;
+      const a = P([px, 0, pz]);
+      const b = P([px, ph, pz]);
+      items.push({ z: (a.z + b.z) / 2, f: () => tube(c, a, b, 2.8 * a.f * k, 2.8 * b.f * k, '#8fa3b8') });
+    } else if (d.mur !== undefined) {
+      const q =[[d.mur, 0, -45], [d.mur, 0, 45], [d.mur, 130, 45], [d.mur, 130, -45]].map(P);
       items.push({ z: q.reduce((a, p) => a + p.z, 0) / 4, f: () => polygone(c, q, 'rgba(255,255,255,.12)', 'rgba(255,255,255,.4)') });
     } else {
       const [x0, y0, x1, y1] = d.rect;
@@ -640,18 +700,29 @@ export function dessinerScene(c, id, s, yaw, W, H, t = 0) {
   (def.liens ?? []).forEach((l) => {
     const a = P([l.de[0], l.de[1], l.de[2] ?? 0]);
     const b = P(sq.bras[Number(l.a.slice(-1))].fin);
+    // Bande tendue de l'ancrage à la main, avec une poignée.
     c.strokeStyle = ACCENT;
-    c.lineWidth = 2.5;
-    c.setLineDash([6, 4]);
+    c.lineWidth = 4.5;
+    c.lineCap = 'round';
     c.beginPath();
     c.moveTo(a.x, a.y);
     c.lineTo(b.x, b.y);
     c.stroke();
-    c.setLineDash([]);
+    c.strokeStyle = 'rgba(255,255,255,.45)';
+    c.lineWidth = 1.4;
     c.beginPath();
-    c.arc(a.x, a.y, 4, 0, 2 * Math.PI);
-    c.fillStyle = ACCENT;
-    c.fill();
+    c.moveTo(a.x, a.y - 1);
+    c.lineTo(b.x, b.y - 1);
+    c.stroke();
+    [[a, 5], [b, 5.5]].forEach(([p, r]) => {
+      c.beginPath();
+      c.arc(p.x, p.y, r, 0, 2 * Math.PI);
+      c.fillStyle = '#9a3412';
+      c.fill();
+      c.strokeStyle = ACCENT;
+      c.lineWidth = 1.6;
+      c.stroke();
+    });
   });
 
   // Flèches de sens du mouvement
@@ -677,6 +748,9 @@ export function dessinerScene(c, id, s, yaw, W, H, t = 0) {
 }
 
 // --- Animation dans la page ------------------------------------------------------------------
+
+// Caméra de face (le mannequin regarde vers +x) en trois-quarts, qui oscille doucement.
+export const angleCamera = (t) => -0.8 + 0.32 * Math.sin(t * 0.65);
 
 // A -> B, pause, B -> A, pause.
 function parametre(t) {
@@ -713,7 +787,7 @@ export function monterSchema(conteneur, id) {
       }
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       const t = reduit ? 0 : (maintenant - debut) / 1000;
-      dessinerScene(c, id, reduit ? 1 : (def.statique ? 0 : parametre(t)), 0.62 + (reduit ? 0 : 0.5 * Math.sin(t * 0.65)), r.width, r.height, t);
+      dessinerScene(c, id, reduit ? 1 : (def.statique ? 0 : parametre(t)), angleCamera(t), r.width, r.height, t);
     }
     if (!reduit) requestAnimationFrame(image);
   };
