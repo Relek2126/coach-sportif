@@ -28,6 +28,15 @@ export function mettreAJourNiveaux(niveaux, notes, ressenti) {
   return resultat;
 }
 
+// Le clavier numérique des téléphones n'a pas de signe « - » : on saisit une distance positive
+// et le signe vient d'un choix (il manque des cm, ou le sol est dépassé).
+export function mesureDepuisSaisie(texte, depasse) {
+  const nettoye = String(texte).trim().replace(',', '.').replace(/^-+/, '');
+  if (!/^\d+(\.\d+)?$/.test(nettoye)) throw new RangeError('Saisis un nombre de centimètres, par exemple 15.');
+  const valeur = Number(nettoye);
+  return depasse || valeur === 0 ? valeur : -valeur;
+}
+
 export function ajouterSouplesse(mesures, date, cm) {
   if (!Number.isFinite(cm) || cm < -100 || cm > 30) {
     throw new RangeError('La mesure doit être comprise entre -100 et 30 cm.');

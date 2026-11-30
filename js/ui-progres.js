@@ -1,7 +1,7 @@
 // Écran Progrès : historique, courbes de souplesse et de ressenti, régularité, niveaux.
 
 import { exerciceParId } from './exercises.js';
-import { ajouterSouplesse, testSouplesseDu, evolutionSouplesse, seancesParSemaine } from './progress.js';
+import { ajouterSouplesse, testSouplesseDu, evolutionSouplesse, seancesParSemaine, mesureDepuisSaisie } from './progress.js';
 import { esc, iso, TYPES } from './ui-commun.js';
 
 let messageSouplesse = '';
@@ -41,10 +41,9 @@ export function rendreProgres(ctx) {
 
   ctx.actions['enregistrer-souplesse'] = () => {
     const champ = document.getElementById('mesure-cm');
-    const valeur = Number(champ.value.replace(',', '.'));
+    const depasse = document.querySelector('input[name="sens-souplesse"]:checked')?.value === 'depasse';
     try {
-      if (champ.value.trim() === '') throw new RangeError('Saisis une valeur en centimètres.');
-      etat.souplesse = ajouterSouplesse(etat.souplesse, iso(), valeur);
+      etat.souplesse = ajouterSouplesse(etat.souplesse, iso(), mesureDepuisSaisie(champ.value, depasse));
       ctx.sauver();
       messageSouplesse = '';
     } catch (erreur) {
@@ -62,10 +61,13 @@ export function rendreProgres(ctx) {
 
   return '<h1>Progrès</h1>'
     + '<div class="carte"><h2 style="margin-top:0">Souplesse (mains-sol)</h2>'
-    + '<p class="doux">Debout, jambes tendues, penche-toi. Note la distance entre tes doigts et le sol en cm : négatif si tu n\'atteins pas le sol, positif si tu le dépasses.</p>'
+    + '<p class="doux">Debout, jambes tendues, penche-toi vers le sol. Mesure la distance entre le bout de tes doigts et le sol, puis choisis si tu atteins le sol ou non.</p>'
     + `${testSouplesseDu(etat.souplesse, iso()) ? '<p><span class="etiquette attention">Test à refaire</span></p>' : ''}`
-    + `<p><input type="number" id="mesure-cm" step="0.5" inputmode="decimal" placeholder="-15" aria-label="Distance en cm"> cm `
-    + '<button class="bouton" data-action="enregistrer-souplesse">Enregistrer</button></p>'
+    + '<fieldset><legend>Ta mesure</legend>'
+    + '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="radio" name="sens-souplesse" value="manque" checked> Il me manque encore des centimètres pour toucher le sol</label>'
+    + '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="radio" name="sens-souplesse" value="depasse"> Je touche le sol et je le dépasse</label>'
+    + '<p><input type="text" id="mesure-cm" inputmode="decimal" autocomplete="off" placeholder="15" aria-label="Distance en centimètres"> cm '
+    + '<button class="bouton" data-action="enregistrer-souplesse">Enregistrer</button></p></fieldset>'
     + `${message ? `<p role="alert"><strong>${esc(message)}</strong></p>` : ''}`
     + `${courbes([{ valeurs: etat.souplesse.map((m) => m.cm), couleur: 'currentColor' }], { min: Math.min(-40, ...etat.souplesse.map((m) => m.cm)), max: Math.max(5, ...etat.souplesse.map((m) => m.cm)) })}`
     + `${evolution ? `<p>Évolution : <strong>${evolution.gain >= 0 ? '+' : ''}${evolution.gain} cm</strong> depuis ta première mesure.</p>` : ''}</div>`

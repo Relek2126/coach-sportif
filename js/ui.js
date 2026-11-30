@@ -192,13 +192,22 @@ function rendreBibliotheque() {
     .concat(zones.map((z) => `<option value="${z}"${z === filtreZone ? ' selected' : ''}>${z}</option>`)).join('');
   const liste = EXERCICES.filter((e) => !filtreZone || e.zone === filtreZone).map((e) => (
     `<details><summary>${esc(e.nom)}</summary>`
-    + `<div class="schema" aria-hidden="true">${schemaSvg(e.schemaId)}</div>`
+    + `<div class="schema" aria-hidden="true" data-schema="${esc(e.id)}"></div>`
     + `<p>${esc(e.consigne)}</p>`
     + `<p class="doux"><strong>À éviter :</strong> ${e.erreurs.map(esc).join(' · ')}</p>`
     + `<p class="doux"><strong>Niveaux :</strong> ${e.niveaux.map((n, i) => `${i + 1}. ${esc(n.label)} (${n.reps ?? `${n.secondes} s`})`).join(' · ')}</p>`
     + `${e.varianteSansMateriel ? `<p class="doux"><strong>Sans planche :</strong> ${esc(e.varianteSansMateriel)}</p>` : ''}`
     + `<p><span class="etiquette">${esc(e.zone)}</span><span class="etiquette">${e.materiel === 'aucun' ? 'sans matériel' : esc(e.materiel)}</span></p></details>`
   )).join('');
+  // Le schéma n'est dessiné qu'à l'ouverture de la fiche : 53 animations d'un coup alourdiraient l'écran.
+  ctx.apresRendu = () => {
+    document.querySelectorAll('#ecran details').forEach((fiche) => {
+      fiche.addEventListener('toggle', () => {
+        const zone = fiche.querySelector('[data-schema]');
+        if (fiche.open && zone && !zone.firstChild) zone.innerHTML = schemaSvg(zone.dataset.schema);
+      });
+    });
+  };
   return `<h1>Exercices</h1><p><select data-change="filtre-zone" aria-label="Filtrer par zone">${options}</select></p>${liste}`;
 }
 

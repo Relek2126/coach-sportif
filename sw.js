@@ -1,6 +1,6 @@
 // Service worker : fonctionnement hors ligne.
 // À chaque mise à jour de l'application, augmente le numéro de VERSION pour invalider l'ancien cache.
-const VERSION = 'coach-v1';
+const VERSION = 'coach-v2';
 
 const FICHIERS = [
   './',

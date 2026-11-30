@@ -177,7 +177,7 @@ select, input[type="number"] {
 /* Séance */
 .progression { height: 6px; background: var(--bordure); border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
 .progression > div { height: 100%; background: var(--primaire); }
-.schema { color: var(--primaire); background: var(--carte); border: 1px solid var(--bordure); border-radius: var(--rayon); height: 220px; margin: 10px 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
+.schema { color: var(--primaire); background: var(--carte); border: 1px solid var(--bordure); border-radius: var(--rayon); height: 270px; margin: 10px 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
 .schema svg { max-height: 100%; }
 .cible { font-size: 1.4rem; font-weight: 700; margin: 6px 0; }
 .chrono { text-align: center; padding: 14px; border-radius: var(--rayon); background: color-mix(in srgb, var(--primaire) 12%, var(--carte)); margin-top: 10px; }

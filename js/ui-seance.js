@@ -172,7 +172,7 @@ function rendreEtape(ctx) {
   return `<div class="progression" role="progressbar" aria-valuemin="0" aria-valuemax="${d.total()}" aria-valuenow="${d.index()}"><div style="width:${(d.index() / d.total()) * 100}%"></div></div>`
     + `<p class="doux">Étape ${d.index() + 1}/${d.total()} · ${esc(NOMS_BLOCS[etape.bloc])} · Série ${etape.serie}/${etape.totalSeries}</p>`
     + `<h1>${esc(ex.nom)}</h1>`
-    + `<div class="schema" aria-hidden="true">${schemaSvg(ex.schemaId)}</div>`
+    + `<div class="schema" aria-hidden="true">${schemaSvg(ex.id)}</div>`
     + `<p class="cible">${cible}</p>`
     + `<p><span class="etiquette">Niveau ${item.niveau} : ${esc(niveau.label)}</span></p>`
     + `<p>${esc(ex.consigne)}</p>`
