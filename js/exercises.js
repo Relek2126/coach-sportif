@@ -236,6 +236,11 @@ export const EXERCICES = [
     ['Bassin qui monte', 'Épaules qui tournent']),
 ];
 
+// Recherche YouTube de Shorts pour l'exercice (un lien toujours valide, sans dépendre d'une vidéo précise).
+export function lienVideo(exercice) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${exercice.nom} exercice #shorts`)}`;
+}
+
 export function exerciceParId(id) {
   const fiche = EXERCICES.find((x) => x.id === id);
   if (!fiche) throw new Error(`Exercice inconnu : ${id}`);

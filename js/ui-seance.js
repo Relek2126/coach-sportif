@@ -5,7 +5,7 @@ import { construirePhases, construireRepos, creerChrono, secondeBip } from './ch
 import { exerciceParId } from './exercises.js';
 import { monterSchema } from './schemas.js';
 import { mettreAJourNiveaux } from './progress.js';
-import { esc, iso, NOMS_BLOCS, TYPES } from './ui-commun.js';
+import { esc, iso, NOMS_BLOCS, TYPES, boutonVideo } from './ui-commun.js';
 
 let run = null; // { source, deroule, chrono, mode, tick, dernierBip, verrou }
 let audio = null;
@@ -183,6 +183,7 @@ function rendreEtape(ctx) {
     + `<p><span class="etiquette">Niveau ${item.niveau} : ${esc(niveau.label)}</span></p>`
     + `<p>${esc(ex.consigne)}</p>`
     + `<details><summary>Erreurs fréquentes</summary><p>${ex.erreurs.map(esc).join(' · ')}</p>${ex.varianteSansMateriel ? `<p>Sans planche : ${esc(ex.varianteSansMateriel)}</p>` : ''}</details>`
+    + `<p>${boutonVideo(ex)}</p>`
     + `${zoneChrono}<div class="actions">${boutons}</div>`
     + '<div class="actions"><button class="bouton secondaire" data-action="precedent">◀ Précédent</button>'
     + '<button class="bouton secondaire" data-action="passer">Passer ▶</button>'

@@ -9,7 +9,7 @@ import { CONSEILS } from './conseils.js';
 import { rendreSeance, demarrerSeance } from './ui-seance.js';
 import { rendreProgres } from './ui-progres.js';
 import {
-  JOURS, TYPES, NOMS_BLOCS, esc, iso, indexJour, lundiDe, fmtItem, planDeLaSemaine, seanceDuJour, routineDuJour,
+  JOURS, TYPES, NOMS_BLOCS, esc, iso, indexJour, lundiDe, fmtItem, planDeLaSemaine, seanceDuJour, routineDuJour, boutonVideo,
 } from './ui-commun.js';
 
 const ROUTES = {
@@ -197,7 +197,8 @@ function rendreBibliotheque() {
     + `<p class="doux"><strong>À éviter :</strong> ${e.erreurs.map(esc).join(' · ')}</p>`
     + `<p class="doux"><strong>Niveaux :</strong> ${e.niveaux.map((n, i) => `${i + 1}. ${esc(n.label)} (${n.reps ?? `${n.secondes} s`})`).join(' · ')}</p>`
     + `${e.varianteSansMateriel ? `<p class="doux"><strong>Sans planche :</strong> ${esc(e.varianteSansMateriel)}</p>` : ''}`
-    + `<p><span class="etiquette">${esc(e.zone)}</span><span class="etiquette">${e.materiel === 'aucun' ? 'sans matériel' : esc(e.materiel)}</span></p></details>`
+    + `<p><span class="etiquette">${esc(e.zone)}</span><span class="etiquette">${e.materiel === 'aucun' ? 'sans matériel' : esc(e.materiel)}</span></p>`
+    + `<p>${boutonVideo(e)}</p></details>`
   )).join('');
   // Le schéma n'est dessiné qu'à l'ouverture de la fiche : 53 animations d'un coup alourdiraient l'écran.
   ctx.apresRendu = () => {

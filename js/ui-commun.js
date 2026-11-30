@@ -1,7 +1,7 @@
 // Utilitaires partagés par les écrans.
 
 import { planifierSemaine, construireSeance } from './planner.js';
-import { EXERCICES } from './exercises.js';
+import { EXERCICES, lienVideo } from './exercises.js';
 
 export const JOURS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
@@ -52,6 +52,8 @@ export function graine(texte) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+export const boutonVideo = (exercice) => `<a class="bouton secondaire" href="${esc(lienVideo(exercice))}" target="_blank" rel="noopener noreferrer">▶ Voir en vidéo (Shorts)</a>`;
 
 export function fmtItem(item) {
   const cote = item.unilateral ? ' par côté' : '';
